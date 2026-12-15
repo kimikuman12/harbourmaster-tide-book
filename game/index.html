@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Harbourmaster's Tide Book — St. Cwyll's, 1911</title>
+<style>
+  :root { --ink:#2b2118; --paper:#f3e7cf; --paper2:#e9d9b8; --red:#b3312a; --teal:#175e63; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#20343a; color:var(--ink);
+         font-family: Georgia, "Times New Roman", serif; }
+  header { background:linear-gradient(#f7ecd2,#ecd9ae); border-bottom:4px double #8a6d3b;
+           padding:10px 18px 8px; display:flex; flex-wrap:wrap; gap:8px 22px; align-items:baseline; }
+  h1 { font-size:26px; margin:0; letter-spacing:.5px; }
+  h1 small { font-size:15px; color:#6b5433; font-style:italic; }
+  #counter { font-size:22px; font-weight:bold; color:var(--red); }
+  #meta { font-size:16px; }
+  #meta b { color:var(--teal); }
+  main { max-width:1280px; margin:0 auto; padding:12px; }
+  #stage { position:relative; }
+  canvas { width:100%; height:auto; display:block; border:6px solid #5d4630;
+           border-radius:4px; box-shadow:0 10px 30px rgba(0,0,0,.5); cursor:crosshair;
+           background:#cfe3e8; }
+  .tidelabel { position:absolute; top:14px; background:rgba(43,33,24,.82); color:#f7ecd2;
+               padding:4px 12px; border-radius:3px; font-size:17px; letter-spacing:1px; }
+  #labLow { left:16px; } #labHigh { right:16px; }
+  #bar { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; align-items:center; }
+  button, select { font-family:inherit; font-size:16px; padding:7px 14px; border-radius:4px;
+                   border:2px solid #8a6d3b; background:var(--paper); cursor:pointer; }
+  button:hover { background:var(--paper2); }
+  button.primary { background:var(--teal); color:#fff; border-color:#0e3f43; }
+  #msg { font-size:18px; font-style:italic; min-height:24px; color:#f3e7cf; }
+  #panels { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  @media (max-width:800px){ #panels{grid-template-columns:1fr;} }
+  .card { background:var(--paper); border:3px solid #8a6d3b; border-radius:5px; padding:12px 16px; }
+  .card h2 { margin:0 0 8px; font-size:20px; }
+  #grid { display:grid; grid-template-columns:repeat(10,1fr); gap:4px; }
+  #grid button { padding:4px 0; font-size:13px; }
+  #grid button.done { background:#9db98a; }
+  #grid button.now { outline:3px solid var(--red); font-weight:bold; }
+  #quays { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+  #quays button.on { background:var(--teal); color:#fff; }
+  ol#ranks { margin:0; padding-left:22px; font-size:15px; columns:2; }
+  ol#ranks li.here { font-weight:bold; color:var(--red); }
+  footer { color:#cdbd97; text-align:center; padding:10px; font-style:italic; }
+</style>
+</head>
+<body>
+<header>
+  <h1>The Harbourmaster's Tide Book <small>St. Cwyll's, 1911 — same harbour, six hours apart</small></h1>
+  <span id="counter">0 / 9 tide-changes logged</span>
+  <span id="meta"></span>
+</header>
+<main>
+  <div id="stage">
+    <canvas id="cv" width="1240" height="640"></canvas>
+    <div class="tidelabel" id="labLow">LOW TIDE · 06:10</div>
+    <div class="tidelabel" id="labHigh">HIGH TIDE · 12:10</div>
+  </div>
+  <div id="bar">
+    <select id="mode" title="Mode"></select>
+    <button id="hint" class="primary">Hint</button>
+    <button id="next">Next scene →</button>
+    <button id="restart">Restart scene</button>
+    <span id="msg">Click every spot where the tide changed the harbour.</span>
+  </div>
+  <div id="panels">
+    <section class="card">
+      <h2>The Log Book — 7 quays, 100 scenes</h2>
+      <div id="quays"></div>
+      <div id="grid"></div>
+    </section>
+    <section class="card">
+      <h2>Harbour Ranks</h2>
+      <ol id="ranks"></ol>
+      <p id="ranknote"></p>
+      <p>Boats float, the causeway drowns, crates bob, gulls resettle and the
+         cat relocates. Log every change the tide made before the bell.</p>
+    </section>
+  </div>
+</main>
+<footer>Kept by the harbourmaster's clerk · St. Cwyll's · Anno 1911</footer>
+
+<script>
+"use strict";
+// ---------- seeded rng ----------
+function rng(seed){ let s = seed>>>0 || 1;
+  return function(){ s ^= s<<13; s ^= s>>>17; s ^= s<<5; s>>>=0; return s/4294967296; }; }
+function shuffle(a, r){ for(let i=a.length-1;i>0;i--){ const j=(r()*(i+1))|0; [a[i],a[j]]=[a[j],a[i]]; } return a; }
+
+// ---------- content: 7 quays, 6 modes, 12 ranks, 12 change types ----------
+const QUAYS = [
+  {name:"Customs Quay",        sky:["#f6c98b","#f9e7c3"], sea:"#3d7d84", roof:"#8a4a3a", wall:"#e8d3a8"},
+  {name:"Fishmarket Steps",    sky:["#a8c8dd","#e8f0e2"], sea:"#2f6f7e", roof:"#5d6e7a", wall:"#f0e2c4"},
+  {name:"Lighthouse Causeway", sky:["#f2b183","#fbe3bb"], sea:"#356b7d", roof:"#7a3b34", wall:"#eed9ae"},
+  {name:"Coal Wharf",          sky:["#b9b3a4","#e6ddc8"], sea:"#46666b", roof:"#4c4c52", wall:"#d9c9a3"},
+  {name:"Ferry Landing",       sky:["#9fd0d8","#eef3d8"], sea:"#2e7d86", roof:"#96603c", wall:"#f4e6c0"},
+  {name:"Net Lofts",           sky:["#d9b8c9","#f6e3cf"], sea:"#3a6d80", roof:"#6e4a5e", wall:"#ecd8b4"},
+  {name:"The Outer Mole",      sky:["#8fb4cc","#e3ecd9"], sea:"#26586e", roof:"#54486e", wall:"#e2d2ac"},
+];
+const MODES = [
+  {id:"classic",  name:"Classic Log",   hints:3, limit:0,   missCap:0, extra:0},
+  {id:"bell",     name:"Bell Timer",    hints:2, limit:90,  missCap:0, extra:0},
+  {id:"nohint",   name:"No Hints",      hints:0, limit:0,   missCap:0, extra:1},
+  {id:"lantern",  name:"Lantern Night", hints:3, limit:0,   missCap:0, extra:0, night:true},
+  {id:"precision",name:"Precision",     hints:1, limit:0,   missCap:3, extra:0},
+  {id:"marathon", name:"Marathon ×3",   hints:3, limit:0,   missCap:0, extra:0, chain:3},
+];
+const RANKS = ["Mudlark","Rope Boy","Tide Watcher","Quay Clerk","Ferry Hand",
+  "Signalman","Customs Officer","Deputy Harbourmaster","Tide Master",
+  "Keeper of the Causeway","Harbourmaster's Right Hand","Harbourmaster of St. Cwyll's"];
+const RANK_AT = [0,15,35,60,90,130,180,240,310,390,480,580];
+// Each change: label + click zones (relative coords) on low / high panel.
+const CHANGES = [
+  {id:"boat",    label:"the boat floats free of the mud", low:[.35,.72,.13], high:[.35,.60,.13]},
+  {id:"causeway",label:"the causeway drowns",             low:[.65,.77,.12], high:[.65,.73,.12]},
+  {id:"cat",     label:"the cat moves to his shoulder",   low:[.74,.80,.07], high:[.535,.715,.07]},
+  {id:"gulls",   label:"the gulls resettle",              low:[.60,.53,.10], high:[.58,.23,.12]},
+  {id:"crates",  label:"the crates bob away",             low:[.74,.90,.10], high:[.79,.74,.10]},
+  {id:"flag",    label:"the harbour flag changes",        low:[.11,.20,.07], high:[.11,.20,.07]},
+  {id:"lamp",    label:"the lighthouse lamp goes out",    low:[.845,.16,.07],high:[.845,.16,.07]},
+  {id:"sail",    label:"a red sail is bent on",           low:[.35,.42,.10], high:[.35,.38,.10]},
+  {id:"buoy",    label:"the buoy drifts inshore",         low:[.56,.84,.06], high:[.615,.70,.06]},
+  {id:"smoke",   label:"the chimney stops smoking",       low:[.24,.26,.08], high:[.24,.26,.08]},
+  {id:"window",  label:"the lit window goes dark",        low:[.07,.47,.06], high:[.07,.47,.06]},
+  {id:"barrel",  label:"the barrel rolls into the tide",  low:[.27,.90,.06], high:[.33,.80,.06]},
+];
+
+// ---------- state ----------
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+let save = { totalFound:0, done:{}, score:0 };
+try { save = Object.assign(save, JSON.parse(localStorage.getItem("tidebook")||"{}")); } catch(e){}
+let sceneNo = 1, mode = MODES[0], scene = null, found = new Set(), misses = 0,
+    hintsLeft = 3, score = 0, startedAt = 0, elapsed = 0, over = false,
+    hintPulse = null, chainLeft = 0, mouse = {x:-999,y:-999};
+
+function quayOf(n){ return Math.min(6, ((n-1)/15)|0); }
+function makeScene(n){
+  const r = rng(n*7919 + quayOf(n)*104729 + 1911);
+  const count = Math.min(12, Math.max(5, 5 + ((n*7) % 8) + mode.extra));
+  const picks = shuffle(CHANGES.slice(), r).slice(0, count);
+  return { n, quay: quayOf(n), seed: n*7919+1911, changes: picks,
+           boatHue: ["#a33b2e","#2e5f7a","#3f7a4a","#7a4a8a"][(r()*4)|0] };
+}
+function startScene(n){
+  sceneNo = n; scene = makeScene(n); found = new Set(); misses = 0;
+  hintsLeft = mode.hints; elapsed = 0; over = false; hintPulse = null;
+  startedAt = performance.now();
+  msg("Scene " + n + " — " + QUAYS[scene.quay].name + ". Log " +
+      scene.changes.length + " tide-changes.");
+  buildGrid(); draw();
+}
+function persist(){ try{ localStorage.setItem("tidebook", JSON.stringify(save)); }catch(e){} }
+function rankIdx(){ let i=0; RANK_AT.forEach((t,j)=>{ if(save.totalFound>=t) i=j; }); return i; }
+function msg(t){ document.getElementById("msg").textContent = t; }
+
+// ---------- painting ----------
+function panel(x, side){ // side: "low" | "high"
+  const W = 612, H = 640, q = QUAYS[scene.quay];
+  const changed = id => side==="high" && scene.changes.some(c=>c.id===id);
+  const r = rng(scene.seed); // identical decoration on both panels
+  ctx.save(); ctx.translate(x,0); ctx.beginPath(); ctx.rect(0,0,W,H); ctx.clip();
+  const X = v=>v*W, Y = v=>v*H;
+  // sky
+  let g = ctx.createLinearGradient(0,0,0,Y(.55));
+  if(mode.night){ g.addColorStop(0,"#16283f"); g.addColorStop(1,"#33506b"); }
+  else if(side==="low"){ g.addColorStop(0,q.sky[0]); g.addColorStop(1,q.sky[1]); }
+  else { g.addColorStop(0,"#8fc3dd"); g.addColorStop(1,"#eaf2da"); }
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,Y(.56));
+  // sun / moon
+  ctx.fillStyle = mode.night ? "#f2ead2" : (side==="low" ? "#ffdf9e" : "#fff3c4");
+  ctx.beginPath(); ctx.arc(X(.47), Y(side==="low"?.25:.12), 30, 0, 7); ctx.fill();
+  // clouds
+  ctx.fillStyle = mode.night ? "rgba(220,228,240,.25)" : "rgba(255,252,244,.85)";
+  for(let i=0;i<6;i++){ const cx=X(r()), cy=Y(.06+r()*.24), s=26+r()*40;
+    for(let k=0;k<4;k++){ ctx.beginPath();
+      ctx.ellipse(cx+k*s*.55-s, cy+((k%2)*6-3), s*.62, s*.30, 0, 0, 7); ctx.fill(); } }
+  // headland
+  ctx.fillStyle = mode.night ? "#22384a" : "#7d9070";
+  ctx.beginPath(); ctx.moveTo(0,Y(.52));
+  for(let i=0;i<=8;i++) ctx.lineTo(X(i/8), Y(.52 - .10*Math.sin(i*1.3+scene.quay) - .04*r()));
+  ctx.lineTo(W,Y(.56)); ctx.lineTo(0,Y(.56)); ctx.fill();
+  // water / mud
+  const waterY = side==="low" ? .66 : .54;
+  g = ctx.createLinearGradient(0,Y(waterY),0,H);
+  if(side==="low"){ g.addColorStop(0,"#8a7355"); g.addColorStop(1,"#6b563c"); }
+  else { g.addColorStop(0, mode.night?"#1d4258":q.sea); g.addColorStop(1, mode.night?"#122c3e":"#1d4e5e"); }
+  ctx.fillStyle=g; ctx.fillRect(0,Y(waterY),W,H-Y(waterY));
+  if(side==="high"){ // wave sparkle
+    ctx.strokeStyle="rgba(255,255,255,.45)"; ctx.lineWidth=2;
+    for(let i=0;i<70;i++){ const wx=X(r()), wy=Y(waterY+.02+r()*.30), s=8+r()*22;
+      ctx.beginPath(); ctx.moveTo(wx,wy); ctx.quadraticCurveTo(wx+s/2,wy-3,wx+s,wy); ctx.stroke(); }
+  } else { // mud cracks + pools
+    ctx.strokeStyle="rgba(60,44,28,.5)"; ctx.lineWidth=2;
+    for(let i=0;i<46;i++){ const wx=X(r()), wy=Y(waterY+.03+r()*.28);
+      ctx.beginPath(); ctx.moveTo(wx,wy); ctx.lineTo(wx+14-r()*28, wy+6+r()*10); ctx.stroke(); }
+    ctx.fillStyle="rgba(150,190,200,.55)";
+    for(let i=0;i<9;i++){ ctx.beginPath();
+      ctx.ellipse(X(r()), Y(waterY+.04+r()*.26), 22+r()*36, 5+r()*6, 0, 0, 7); ctx.fill(); }
+  }
+  // raised stone terrace + harbour buildings (left)
+  ctx.fillStyle="#85745c"; ctx.beginPath();
+  ctx.moveTo(0,Y(.56)); ctx.lineTo(X(.43),Y(.56)); ctx.lineTo(X(.46),Y(.64));
+  ctx.lineTo(0,Y(.64)); ctx.fill();
+  const bw=[.13,.11,.12], bx=[.015,.155,.275];
+  for(let i=0;i<3;i++){
+    const top=.32+((scene.seed>>i)%3)*.025;
+    ctx.fillStyle=q.wall; ctx.fillRect(X(bx[i]),Y(top),X(bw[i]),Y(.56-top));
+    ctx.fillStyle=q.roof; ctx.beginPath();
+    ctx.moveTo(X(bx[i]-.012),Y(top)); ctx.lineTo(X(bx[i]+bw[i]/2),Y(top-.085));
+    ctx.lineTo(X(bx[i]+bw[i]+.012),Y(top)); ctx.fill();
+    for(let wy=0;wy<3;wy++) for(let wx=0;wx<2;wx++){
+      const lit = (i===0&&wx===0&&wy===1) ? !changed("window") && side==="low" || (side==="low")
+                                        : r()>.45;
+      ctx.fillStyle = lit && (mode.night||side==="low") ? "#ffd873" : "#33424e";
+      if(i===0&&wx===0&&wy===1) ctx.fillStyle = changed("window") ? "#33424e" : "#ffd873";
+      ctx.fillRect(X(bx[i]+.018+wx*.055), Y(top+.045+wy*.068), X(.032), Y(.045));
+    }
+  }
+  // chimney + smoke
+  ctx.fillStyle="#6e5540"; ctx.fillRect(X(.225),Y(.20),X(.028),Y(.09));
+  if(!changed("smoke")){
+    ctx.fillStyle="rgba(226,222,214,.92)";
+    for(let i=0;i<6;i++){ ctx.beginPath();
+      ctx.arc(X(.24+i*.017), Y(.18-i*.027), 8+i*3.6, 0, 7); ctx.fill(); }
+  }
+  // harbour flag
+  ctx.strokeStyle="#4a3826"; ctx.lineWidth=4;
+  ctx.beginPath(); ctx.moveTo(X(.085),Y(.30)); ctx.lineTo(X(.085),Y(.13)); ctx.stroke();
+  ctx.fillStyle = changed("flag") ? "#2456a8" : "#b3312a";
+  ctx.beginPath(); ctx.moveTo(X(.085),Y(.135));
+  ctx.quadraticCurveTo(X(.135),Y(.125),X(.165),Y(.155));
+  ctx.quadraticCurveTo(X(.13),Y(.185),X(.085),Y(.20)); ctx.fill();
+  ctx.fillStyle="#f7ecd2"; ctx.beginPath(); ctx.arc(X(.115),Y(.163),6,0,7); ctx.fill();
+  // lighthouse (right) on rocks
+  ctx.fillStyle="#5c554c";
+  ctx.beginPath(); ctx.moveTo(X(.74),Y(.66)); ctx.lineTo(X(.80),Y(.56));
+  ctx.lineTo(X(.90),Y(.56)); ctx.lineTo(X(.97),Y(.66)); ctx.fill();
+  for(let i=0;i<5;i++){ ctx.fillStyle = i%2 ? "#b3312a" : "#f4ead2";
+    const y0=.56-i*.082, w0=.052-i*.004;
+    ctx.beginPath(); ctx.moveTo(X(.845-w0),Y(y0)); ctx.lineTo(X(.845+w0),Y(y0));
+    ctx.lineTo(X(.845+w0-.004),Y(y0-.082)); ctx.lineTo(X(.845-w0+.004),Y(y0-.082)); ctx.fill(); }
+  ctx.fillStyle="#2e2a26"; ctx.fillRect(X(.812),Y(.105),X(.066),Y(.045));
+  const lampOn = !changed("lamp");
+  if(lampOn){ const lg=ctx.createRadialGradient(X(.845),Y(.128),2,X(.845),Y(.128),70);
+    lg.addColorStop(0,"rgba(255,224,130,.95)"); lg.addColorStop(1,"rgba(255,224,130,0)");
+    ctx.fillStyle=lg; ctx.beginPath(); ctx.arc(X(.845),Y(.128),70,0,7); ctx.fill(); }
+  ctx.fillStyle = lampOn ? "#ffe082" : "#3c4650";
+  ctx.fillRect(X(.828),Y(.112),X(.034),Y(.032));
+  ctx.fillStyle="#2e2a26"; ctx.beginPath();
+  ctx.moveTo(X(.805),Y(.108)); ctx.lineTo(X(.845),Y(.062)); ctx.lineTo(X(.885),Y(.108)); ctx.fill();
+  // causeway to the lighthouse
+  if(changed("causeway")){
+    ctx.fillStyle="#4a3826";
+    for(let i=0;i<6;i++){ const t=i/5;
+      ctx.fillRect(X(.585+t*.20), Y(.845-t*.20), 7, Y(.07)); }
+    ctx.strokeStyle="rgba(255,255,255,.5)"; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.moveTo(X(.57),Y(.86)); ctx.lineTo(X(.80),Y(.645)); ctx.stroke();
+  } else {
+    ctx.fillStyle="#9b8b72"; ctx.beginPath();
+    ctx.moveTo(X(.56),Y(.88)); ctx.lineTo(X(.79),Y(.635)); ctx.lineTo(X(.845),Y(.665));
+    ctx.lineTo(X(.65),Y(.92)); ctx.fill();
+    ctx.strokeStyle="rgba(70,58,42,.55)"; ctx.lineWidth=2;
+    for(let i=0;i<7;i++){ const t=i/6;
+      ctx.beginPath(); ctx.moveTo(X(.575+t*.225),Y(.885-t*.235));
+      ctx.lineTo(X(.66+t*.19),Y(.915-t*.24)); ctx.stroke(); }
+    ctx.fillStyle="#4a3826";
+    for(let i=0;i<6;i++){ const t=i/5;
+      ctx.fillRect(X(.585+t*.20), Y(.80-t*.20), 7, Y(.075)); }
+  }
+  // main fishing boat: tilted in mud vs floating upright
+  const floats = changed("boat");
+  ctx.save(); ctx.translate(X(.35), Y(floats?.60:.735));
+  ctx.rotate(floats ? Math.sin(elapsed*1.4)*.012 : -.16);
+  ctx.strokeStyle="#4a3826"; ctx.lineWidth=5;
+  ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(0,-Y(.30)); ctx.stroke();
+  ctx.fillStyle = changed("sail") ? "#c0453a" : "#f2e6c8";
+  ctx.beginPath(); ctx.moveTo(4,-Y(.295)); ctx.quadraticCurveTo(X(.115),-Y(.17),4,-Y(.045)); ctx.fill();
+  ctx.fillStyle = changed("sail") ? "#f2e6c8" : "#e2d2ac";
+  ctx.beginPath(); ctx.moveTo(-4,-Y(.27)); ctx.quadraticCurveTo(-X(.085),-Y(.16),-4,-Y(.045)); ctx.fill();
+  ctx.fillStyle=scene.boatHue; ctx.beginPath();
+  ctx.moveTo(-X(.115),0); ctx.lineTo(X(.125),0); ctx.lineTo(X(.085),Y(.055));
+  ctx.lineTo(-X(.07),Y(.055)); ctx.fill();
+  ctx.fillStyle="#f4ead2"; ctx.fillRect(-X(.115),-4,X(.24),6);
+  ctx.restore();
+  if(floats){ ctx.strokeStyle="rgba(255,255,255,.55)"; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.ellipse(X(.35),Y(.665),X(.13),9,0,0,7); ctx.stroke(); }
+  // small boat, far right
+  ctx.save(); ctx.translate(X(.63), Y(side==="low"?.70:.615)); ctx.rotate(side==="low"?.13:-.02);
+  ctx.fillStyle="#2e5f7a"; ctx.beginPath();
+  ctx.moveTo(-X(.055),0); ctx.lineTo(X(.06),0); ctx.lineTo(X(.04),Y(.035)); ctx.lineTo(-X(.035),Y(.035)); ctx.fill();
+  ctx.strokeStyle="#4a3826"; ctx.lineWidth=3;
+  ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(0,-Y(.13)); ctx.stroke(); ctx.restore();
+  // buoy
+  const bx2 = changed("buoy") ? .615 : .56, by2 = changed("buoy") ? .70 : .84;
+  ctx.fillStyle="#c0453a"; ctx.beginPath();
+  ctx.moveTo(X(bx2-.02),Y(by2)); ctx.lineTo(X(bx2+.02),Y(by2)); ctx.lineTo(X(bx2),Y(by2-.055)); ctx.fill();
+  ctx.fillStyle="#f4ead2"; ctx.fillRect(X(bx2-.014),Y(by2-.028),X(.028),5);
+  // gulls: perched on posts vs wheeling overhead
+  ctx.strokeStyle= mode.night ? "#dfe6ee" : "#3c4650"; ctx.lineWidth=3; ctx.lineCap="round";
+  if(changed("gulls")){
+    [[.52,.19],[.58,.155],[.64,.20],[.55,.26],[.62,.27]].forEach(p=>{
+      ctx.fillStyle="#faf8f0"; ctx.beginPath();
+      ctx.ellipse(X(p[0]),Y(p[1]),11,6,0,0,7); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(X(p[0]-.045),Y(p[1]-.018));
+      ctx.quadraticCurveTo(X(p[0]-.015),Y(p[1]-.004),X(p[0]),Y(p[1]));
+      ctx.quadraticCurveTo(X(p[0]+.015),Y(p[1]-.004),X(p[0]+.045),Y(p[1]-.018)); ctx.stroke(); });
+  } else {
+    [[.55,.52],[.63,.50],[.70,.53]].forEach(p=>{
+      ctx.fillStyle="#3a2c1e"; ctx.fillRect(X(p[0])-4,Y(p[1])+6,8,Y(.07)); // post
+      ctx.fillStyle="#faf8f0"; ctx.beginPath();
+      ctx.ellipse(X(p[0]),Y(p[1]),13,8,-.3,0,7); ctx.fill();
+      ctx.beginPath(); ctx.arc(X(p[0]+.018),Y(p[1]-.016),6,0,7); ctx.fill();
+      ctx.fillStyle="#e08a2e"; ctx.beginPath();
+      ctx.moveTo(X(p[0]+.026),Y(p[1]-.016)); ctx.lineTo(X(p[0]+.04),Y(p[1]-.011));
+      ctx.lineTo(X(p[0]+.026),Y(p[1]-.007)); ctx.fill(); });
+  }
+  // quay foreground
+  g=ctx.createLinearGradient(0,Y(.86),0,H);
+  g.addColorStop(0,"#a08a68"); g.addColorStop(1,"#77644a");
+  ctx.fillStyle=g; ctx.fillRect(0,Y(.86),W,H-Y(.86));
+  ctx.strokeStyle="rgba(60,48,34,.5)"; ctx.lineWidth=2;
+  for(let i=0;i<9;i++){ ctx.beginPath(); ctx.moveTo(X(i/8),Y(.86)); ctx.lineTo(X(i/8-.03),H); ctx.stroke(); }
+  ctx.beginPath(); ctx.moveTo(0,Y(.925)); ctx.lineTo(W,Y(.925)); ctx.stroke();
+  // crates: stacked on quay vs bobbing
+  const crate=(cx,cy,s,rot)=>{ ctx.save(); ctx.translate(X(cx),Y(cy)); ctx.rotate(rot);
+    ctx.fillStyle="#b08a54"; ctx.fillRect(-s,-s,s*2,s*2);
+    ctx.strokeStyle="#6e5230"; ctx.lineWidth=3; ctx.strokeRect(-s,-s,s*2,s*2);
+    ctx.beginPath(); ctx.moveTo(-s,-s); ctx.lineTo(s,s); ctx.moveTo(s,-s); ctx.lineTo(-s,s); ctx.stroke();
+    ctx.restore(); };
+  if(changed("crates")){ crate(.76,.72,24,.18); crate(.835,.76,19,-.22); crate(.80,.815,15,.1); }
+  else { crate(.71,.905,27,0); crate(.775,.905,27,0); crate(.742,.825,25,0); }
+  // barrel
+  const barrelAt = changed("barrel") ? [.33,.80,.9] : [.27,.90,0];
+  ctx.save(); ctx.translate(X(barrelAt[0]),Y(barrelAt[1])); ctx.rotate(barrelAt[2]);
+  ctx.fillStyle="#8a6238"; ctx.beginPath(); ctx.ellipse(0,0,17,23,0,0,7); ctx.fill();
+  ctx.strokeStyle="#4a3826"; ctx.lineWidth=3;
+  [-12,0,12].forEach(dy=>{ ctx.beginPath(); ctx.ellipse(0,dy,17,5,0,0,Math.PI); ctx.stroke(); });
+  ctx.restore();
+  // harbourmaster, foreground, ledger under arm
+  const fx=.475, fy=.985, fh=.36;
+  ctx.fillStyle="rgba(0,0,0,.25)"; ctx.beginPath();
+  ctx.ellipse(X(fx),Y(.99),X(.055),8,0,0,7); ctx.fill();
+  ctx.fillStyle="#26384a"; // long coat
+  ctx.beginPath(); ctx.moveTo(X(fx-.038),Y(fy)); ctx.lineTo(X(fx-.030),Y(fy-fh*.72));
+  ctx.lineTo(X(fx+.030),Y(fy-fh*.72)); ctx.lineTo(X(fx+.042),Y(fy)); ctx.fill();
+  ctx.fillStyle="#f2e6c8"; ctx.fillRect(X(fx-.011),Y(fy-fh*.72),X(.022),Y(fh*.30)); // shirt
+  ctx.fillStyle="#b3312a"; ctx.fillRect(X(fx-.005),Y(fy-fh*.72),X(.010),Y(fh*.20)); // tie
+  ctx.strokeStyle="#26384a"; ctx.lineWidth=13; ctx.lineCap="round";
+  ctx.beginPath(); ctx.moveTo(X(fx-.028),Y(fy-fh*.68)); ctx.lineTo(X(fx-.062),Y(fy-fh*.38)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(X(fx+.028),Y(fy-fh*.68)); ctx.lineTo(X(fx+.058),Y(fy-fh*.44)); ctx.stroke();
+  ctx.fillStyle="#7a3b34"; ctx.save(); // tide book
+  ctx.translate(X(fx+.066),Y(fy-fh*.40)); ctx.rotate(.25); ctx.fillRect(-8,-20,26,38); ctx.restore();
+  ctx.fillStyle="#eebe96"; ctx.beginPath(); ctx.arc(X(fx),Y(fy-fh*.83),X(.031),0,7); ctx.fill(); // head
+  ctx.fillStyle="#eee8da"; ctx.beginPath(); // beard, below the face
+  ctx.moveTo(X(fx-.026),Y(fy-fh*.795)); ctx.quadraticCurveTo(X(fx),Y(fy-fh*.58),X(fx+.026),Y(fy-fh*.795));
+  ctx.quadraticCurveTo(X(fx),Y(fy-fh*.76),X(fx-.026),Y(fy-fh*.795)); ctx.fill();
+  ctx.fillStyle="#2b2118";
+  ctx.beginPath(); ctx.arc(X(fx-.011),Y(fy-fh*.855),2.8,0,7); ctx.fill(); // eyes
+  ctx.beginPath(); ctx.arc(X(fx+.011),Y(fy-fh*.855),2.8,0,7); ctx.fill();
+  ctx.fillStyle="#1d2a38"; ctx.fillRect(X(fx-.040),Y(fy-fh*.925),X(.080),7); // cap brim
+  ctx.beginPath(); ctx.ellipse(X(fx),Y(fy-fh*.925),X(.028),Y(.024),0,Math.PI,0); ctx.fill();
+  ctx.fillStyle="#d9a83c"; ctx.beginPath(); ctx.arc(X(fx),Y(fy-fh*.945),5,0,7); ctx.fill();
+  // the cat: on the crates, or on his shoulder
+  const catAt = changed("cat") ? [.535,.715] : [.742,.772];
+  ctx.fillStyle="#2b2118";
+  ctx.beginPath(); ctx.ellipse(X(catAt[0]),Y(catAt[1]),17,11,0,0,7); ctx.fill();
+  ctx.beginPath(); ctx.arc(X(catAt[0]+.022),Y(catAt[1]-.018),9,0,7); ctx.fill();
+  [[-.006],[.010]].forEach(d=>{ ctx.beginPath();
+    ctx.moveTo(X(catAt[0]+.022+d[0]),Y(catAt[1]-.030));
+    ctx.lineTo(X(catAt[0]+.026+d[0]),Y(catAt[1]-.048));
+    ctx.lineTo(X(catAt[0]+.034+d[0]),Y(catAt[1]-.028)); ctx.fill(); });
+  ctx.strokeStyle="#2b2118"; ctx.lineWidth=5;
+  ctx.beginPath(); ctx.moveTo(X(catAt[0]-.026),Y(catAt[1]));
+  ctx.quadraticCurveTo(X(catAt[0]-.05),Y(catAt[1]-.05),X(catAt[0]-.038),Y(catAt[1]-.075)); ctx.stroke();
+  // night lantern glow around the pointer
+  if(mode.night){
+    const px = mouse.x - x;
+    const ng=ctx.createRadialGradient(px,mouse.y,40,px,mouse.y,300);
+    ng.addColorStop(0,"rgba(10,18,30,0)"); ng.addColorStop(1,"rgba(10,18,30,.78)");
+    ctx.fillStyle=ng; ctx.fillRect(0,0,W,H);
+  }
+  // rings for found changes (+ hint pulse)
+  scene.changes.forEach(c=>{
+    if(found.has(c.id)){
+      const z = side==="low" ? c.low : c.high;
+      ctx.strokeStyle="#d42a22"; ctx.lineWidth=5;
+      ctx.beginPath(); ctx.arc(X(z[0]),Y(z[1]),z[2]*W*.62,0,7); ctx.stroke();
+      ctx.strokeStyle="rgba(255,255,255,.85)"; ctx.lineWidth=2;
+      ctx.beginPath(); ctx.arc(X(z[0]),Y(z[1]),z[2]*W*.62+4,0,7); ctx.stroke();
+    }
+  });
+  if(hintPulse && performance.now()<hintPulse.until){
+    const c=hintPulse.change, z = side==="low" ? c.low : c.high;
+    const t=1-(hintPulse.until-performance.now())/1600;
+    ctx.strokeStyle="rgba(217,168,60,"+(1-t)+")"; ctx.lineWidth=6;
+    ctx.beginPath(); ctx.arc(X(z[0]),Y(z[1]),20+t*70,0,7); ctx.stroke();
+  }
+  ctx.restore();
+  ctx.strokeStyle="#5d4630"; ctx.lineWidth=3; ctx.strokeRect(x+1,1,W-2,H-2);
+}
+function draw(){
+  ctx.clearRect(0,0,cv.width,cv.height);
+  panel(4,"low"); panel(624,"high");
+  document.getElementById("counter").textContent =
+    found.size + " / " + scene.changes.length + " tide-changes logged";
+  const t = mode.limit ? Math.max(0, mode.limit-elapsed) : elapsed;
+  const mm = (t/60)|0, ss = ("0"+((t%60)|0)).slice(-2);
+  document.getElementById("meta").innerHTML =
+    "Scene <b>"+sceneNo+"</b>/100 · "+QUAYS[scene.quay].name+" · "+mode.name+
+    " · ⏱ "+mm+":"+ss+" · Score <b>"+score+"</b> · Hints "+hintsLeft+
+    " · Rank: <b>"+RANKS[rankIdx()]+"</b>";
+}
+
+// ---------- play ----------
+cv.addEventListener("pointermove", e=>{
+  const b=cv.getBoundingClientRect();
+  mouse.x=(e.clientX-b.left)*cv.width/b.width;
+  mouse.y=(e.clientY-b.top)*cv.height/b.height;
+  if(mode.night) draw();
+});
+cv.addEventListener("click", e=>{
+  if(over) return;
+  const b=cv.getBoundingClientRect();
+  const px=(e.clientX-b.left)*cv.width/b.width, py=(e.clientY-b.top)*cv.height/b.height;
+  const side = px<620 ? "low" : "high";
+  const rx=((px-(side==="low"?4:624))/612), ry=py/640;
+  let hit=null;
+  for(const c of scene.changes){
+    if(found.has(c.id)) continue;
+    const z = side==="low" ? c.low : c.high;
+    if(Math.hypot(rx-z[0], (ry-z[1])*1.0) < z[2]){ hit=c; break; }
+  }
+  if(hit){
+    found.add(hit.id); save.totalFound++; score+=100;
+    msg("Logged: " + hit.label + ". ("+found.size+"/"+scene.changes.length+")");
+    if(found.size===scene.changes.length) finish(true);
+  } else {
+    misses++; score=Math.max(0,score-25);
+    msg("Nothing changed there — the tide leaves no mark. (−25)");
+    if(mode.missCap && misses>=mode.missCap) finish(false);
+  }
+  persist(); draw();
+});
+function finish(won){
+  over=true;
+  if(won){
+    const bonus = mode.limit ? Math.max(0,(mode.limit-elapsed)|0)*2
+                             : Math.max(0, 300-(elapsed|0));
+    score+=bonus; save.done[sceneNo]=true; save.score+=score;
+    msg("🔔 The bell rings — log complete! Time bonus +"+bonus+
+        ". Rank: "+RANKS[rankIdx()]+".");
+    if(chainLeft>1){ chainLeft--; setTimeout(()=>startScene(Math.min(100,sceneNo+1)),1400); }
+  } else {
+    msg("The log is spoiled — too many false marks. Restart the scene.");
+  }
+  persist(); buildGrid(); buildRanks();
+}
+document.getElementById("hint").onclick=()=>{
+  if(over) return;
+  if(hintsLeft<=0){ msg("No hints left in this mode."); return; }
+  const left=scene.changes.filter(c=>!found.has(c.id));
+  if(!left.length) return;
+  hintsLeft--; score=Math.max(0,score-40);
+  hintPulse={change:left[(Math.random()*left.length)|0], until:performance.now()+1600};
+  msg("The harbourmaster taps his ledger… (−40)"); draw();
+};
+document.getElementById("next").onclick=()=>startScene(sceneNo%100+1);
+document.getElementById("restart").onclick=()=>startScene(sceneNo);
+const modeSel=document.getElementById("mode");
+MODES.forEach((m,i)=>{ const o=document.createElement("option");
+  o.value=i; o.textContent=m.name; modeSel.appendChild(o); });
+modeSel.onchange=()=>{ mode=MODES[+modeSel.value];
+  chainLeft=mode.chain||0; startScene(sceneNo); };
+
+// ---------- map + ranks ----------
+function buildGrid(){
+  const quays=document.getElementById("quays"); quays.innerHTML="";
+  QUAYS.forEach((q,i)=>{ const b=document.createElement("button");
+    b.textContent=q.name; if(scene&&scene.quay===i) b.className="on";
+    b.onclick=()=>startScene(i*15+1>100?100:i*15+1); quays.appendChild(b); });
+  const grid=document.getElementById("grid"); grid.innerHTML="";
+  for(let n=1;n<=100;n++){ const b=document.createElement("button");
+    b.textContent=n; b.title=QUAYS[quayOf(n)].name;
+    if(save.done[n]) b.className="done";
+    if(n===sceneNo) b.className+=" now";
+    b.onclick=()=>startScene(n); grid.appendChild(b); }
+}
+function buildRanks(){
+  const ol=document.getElementById("ranks"); ol.innerHTML="";
+  RANKS.forEach((r,i)=>{ const li=document.createElement("li");
+    li.textContent=r+" ("+RANK_AT[i]+")";
+    if(i===rankIdx()) li.className="here"; ol.appendChild(li); });
+  const i=rankIdx();
+  document.getElementById("ranknote").textContent =
+    save.totalFound+" changes logged in all." +
+    (i<11 ? " "+(RANK_AT[i+1]-save.totalFound)+" more to "+RANKS[i+1]+"." :
+            " The harbour is yours.");
+}
+setInterval(()=>{ if(!over){ elapsed=(performance.now()-startedAt)/1000;
+  if(mode.limit && elapsed>=mode.limit){ finish(false);
+    msg("🔔 The bell rings — the tide waits for no clerk."); }
+  draw(); } }, 250);
+buildRanks(); startScene(1);
+</script>
+</body>
+</html>
